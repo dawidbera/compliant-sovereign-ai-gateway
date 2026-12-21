@@ -27,6 +27,9 @@ class GatewaySettings(BaseSettings):
     # Downstream sovereign service endpoints
     opa_url: str = "http://localhost:8181"
     qdrant_url: str = "http://localhost:6333"
+    qdrant_mode: str = "memory"
+    qdrant_collection: str = "sovereign_documents"
+    embedding_dim: int = 64
     vllm_url: str = "http://localhost:8001"
     llamacpp_url: str = "http://localhost:8080"
     vision_worker_url: str = "http://localhost:8002"

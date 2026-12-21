@@ -14,8 +14,18 @@ from services.gateway.auth import AuthenticatedActor, get_current_actor
 from services.gateway.config import GatewaySettings, get_settings
 from services.gateway.db import get_db, record_audit_event, reset_db_manager
 from services.gateway.errors import register_exception_handlers
-from services.gateway.opa_client import ComplianceReport, build_compliance_report
+from services.gateway.gdpr import ErasureResponse, execute_subject_erasure
+from services.gateway.opa_client import ComplianceReport, OPAClient, build_compliance_report
 from services.gateway.pii_redactor import PIIRedactor, RedactionResult, get_pii_redactor
+from services.gateway.rag_acl import (
+    DocumentIngestRequest,
+    DocumentIngestResponse,
+    QdrantACLStore,
+    SearchRequest,
+    SearchResponse,
+    get_qdrant_acl_store,
+    reset_qdrant_acl_store,
+)
 
 REQUEST_COUNTER = Counter(
     "sovereign_gateway_requests_total",
@@ -58,6 +68,7 @@ def create_app(settings: GatewaySettings | None = None) -> FastAPI:
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         db_manager = reset_db_manager(resolved_settings)
         db_manager.init_schema()
+        reset_qdrant_acl_store(resolved_settings)
         yield
 
     application = FastAPI(
@@ -157,6 +168,109 @@ def create_app(settings: GatewaySettings | None = None) -> FastAPI:
         )
         REQUEST_COUNTER.labels(endpoint="/api/v1/compliance/report", decision="allow").inc()
         return report
+
+    @application.post(
+        "/api/v1/documents",
+        response_model=DocumentIngestResponse,
+        tags=["rag"],
+    )
+    def ingest_document(
+        payload: DocumentIngestRequest,
+        actor: Annotated[AuthenticatedActor, Depends(get_current_actor)],
+        db: Annotated[Session, Depends(get_db)],
+        qdrant_store: Annotated[QdrantACLStore, Depends(get_qdrant_acl_store)],
+        redactor: Annotated[PIIRedactor, Depends(get_pii_redactor)],
+    ) -> DocumentIngestResponse:
+        redaction = redactor.redact(payload.text)
+        sanitized_request = payload.model_copy(update={"text": redaction.redacted_text})
+        opa_client = OPAClient(resolved_settings)
+        decision = opa_client.authorize_or_raise(
+            actor=actor,
+            action="documents.ingest",
+            backend="none",
+            data_residency="DE",
+            data_classification=payload.clearance_level,
+            pii_redacted=True,
+        )
+        res = qdrant_store.ingest_document(db, actor=actor, request=sanitized_request)
+        record_audit_event(
+            db,
+            tenant_id=actor.tenant_id,
+            actor_pseudonym=actor.actor_pseudonym,
+            action="documents.ingest",
+            policy_decision="allow",
+            control_ids=decision.control_ids,
+            pii_entities_redacted=redaction.entities_redacted,
+        )
+        REQUEST_COUNTER.labels(endpoint="/api/v1/documents", decision="allow").inc()
+        return res
+
+    @application.post(
+        "/api/v1/search",
+        response_model=SearchResponse,
+        tags=["rag"],
+    )
+    def enterprise_search(
+        payload: SearchRequest,
+        actor: Annotated[AuthenticatedActor, Depends(get_current_actor)],
+        db: Annotated[Session, Depends(get_db)],
+        qdrant_store: Annotated[QdrantACLStore, Depends(get_qdrant_acl_store)],
+        redactor: Annotated[PIIRedactor, Depends(get_pii_redactor)],
+    ) -> SearchResponse:
+        opa_client = OPAClient(resolved_settings)
+        decision = opa_client.authorize_or_raise(
+            actor=actor,
+            action="rag.search",
+            backend="none",
+            data_residency="DE",
+            data_classification=actor.clearance_level,
+            pii_redacted=True,
+        )
+        redaction = redactor.redact(payload.query)
+        res = qdrant_store.search(
+            actor=actor,
+            query=redaction.redacted_text,
+            top_k=payload.top_k,
+        )
+        record_audit_event(
+            db,
+            tenant_id=actor.tenant_id,
+            actor_pseudonym=actor.actor_pseudonym,
+            action="rag.search",
+            policy_decision="allow",
+            control_ids=decision.control_ids,
+            pii_entities_redacted=redaction.entities_redacted,
+        )
+        REQUEST_COUNTER.labels(endpoint="/api/v1/search", decision="allow").inc()
+        return res
+
+    @application.delete(
+        "/api/v1/gdpr/subjects/{subject_id}",
+        response_model=ErasureResponse,
+        tags=["gdpr"],
+    )
+    def erase_gdpr_subject(
+        subject_id: str,
+        actor: Annotated[AuthenticatedActor, Depends(get_current_actor)],
+        db: Annotated[Session, Depends(get_db)],
+        qdrant_store: Annotated[QdrantACLStore, Depends(get_qdrant_acl_store)],
+        reason: Annotated[str, Query()] = "art17_request",
+    ) -> ErasureResponse:
+        opa_client = OPAClient(resolved_settings)
+        res = execute_subject_erasure(
+            db=db,
+            qdrant_store=qdrant_store,
+            opa_client=opa_client,
+            settings=resolved_settings,
+            actor=actor,
+            subject_id=subject_id,
+            reason=reason,
+        )
+        REQUEST_COUNTER.labels(
+            endpoint="/api/v1/gdpr/subjects/{subject_id}",
+            decision="allow",
+        ).inc()
+        return res
 
     return application
 
