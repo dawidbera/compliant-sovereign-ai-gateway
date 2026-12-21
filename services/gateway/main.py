@@ -14,6 +14,7 @@ from services.gateway.auth import AuthenticatedActor, get_current_actor
 from services.gateway.config import GatewaySettings, get_settings
 from services.gateway.db import get_db, record_audit_event, reset_db_manager
 from services.gateway.errors import register_exception_handlers
+from services.gateway.pii_redactor import PIIRedactor, RedactionResult, get_pii_redactor
 
 REQUEST_COUNTER = Counter(
     "sovereign_gateway_requests_total",
@@ -28,6 +29,13 @@ class HealthResponse(BaseModel):
     status: str
     service: str
     version: str
+
+
+class RedactRequest(BaseModel):
+    """Request body for standalone Presidio PII redaction."""
+
+    text: str
+    language: str = "auto"
 
 
 class WhoAmIResponse(BaseModel):
@@ -105,6 +113,26 @@ def create_app(settings: GatewaySettings | None = None) -> FastAPI:
             roles=actor.roles,
             audit_event_id=audit_event.event_id,
         )
+
+    @application.post("/api/v1/privacy/redact", response_model=RedactionResult, tags=["privacy"])
+    def redact_pii(
+        payload: RedactRequest,
+        actor: Annotated[AuthenticatedActor, Depends(get_current_actor)],
+        db: Annotated[Session, Depends(get_db)],
+        redactor: Annotated[PIIRedactor, Depends(get_pii_redactor)],
+    ) -> RedactionResult:
+        result = redactor.redact(payload.text, language=payload.language)
+        record_audit_event(
+            db,
+            tenant_id=actor.tenant_id,
+            actor_pseudonym=actor.actor_pseudonym,
+            action="privacy.redact",
+            policy_decision="allow",
+            control_ids=["DSGVO:Art.5", "DSGVO:Art.32", "ISO27701:B.7.4"],
+            pii_entities_redacted=result.entities_redacted,
+        )
+        REQUEST_COUNTER.labels(endpoint="/api/v1/privacy/redact", decision="allow").inc()
+        return result
 
     return application
 
