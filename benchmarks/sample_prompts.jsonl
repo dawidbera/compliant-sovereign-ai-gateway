@@ -1,0 +1,6 @@
+{"id": "p1", "category": "rag_qa", "prompt": "Summarize TISAX AL3 network segmentation controls for factory floor gateways."}
+{"id": "p2", "category": "gdpr", "prompt": "Explain GDPR Art. 17 cascade erasure requirements across relational and vector stores."}
+{"id": "p3", "category": "vision_qa", "prompt": "Provide a root-cause hypothesis for recurring longitudinal surface scratches on CNC rotors."}
+{"id": "p4", "category": "compliance", "prompt": "Map ISO/IEC 27001 A.8.20 network controls to Kubernetes NetworkPolicy rules."}
+{"id": "p5", "category": "privacy", "prompt": "Describe Presidio NER + regex safeguards for masking German IBAN and phone numbers."}
+{"id": "p6", "category": "sovereignty", "prompt": "Compare quantized Llama.cpp CPU inference against vLLM GPU batching latency."}

@@ -32,6 +32,10 @@ class GatewaySettings(BaseSettings):
     embedding_dim: int = 64
     vllm_url: str = "http://localhost:8001"
     llamacpp_url: str = "http://localhost:8080"
+    vllm_model: str = "mistral-7b-instruct-v0.3"
+    llamacpp_model: str = "llama-3.1-8b-q4_k_m"
+    allow_mock_inference: bool = True
+    benchmark_results_path: str = "benchmarks/latest_results.json"
     vision_worker_url: str = "http://localhost:8002"
 
 

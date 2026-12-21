@@ -2,6 +2,7 @@
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Query
@@ -10,11 +11,17 @@ from prometheus_client import CONTENT_TYPE_LATEST, Counter, generate_latest
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from benchmarks.run_benchmark import BenchmarkSuiteReport, load_latest_benchmark_report
 from services.gateway.auth import AuthenticatedActor, get_current_actor
 from services.gateway.config import GatewaySettings, get_settings
 from services.gateway.db import get_db, record_audit_event, reset_db_manager
 from services.gateway.errors import register_exception_handlers
 from services.gateway.gdpr import ErasureResponse, execute_subject_erasure
+from services.gateway.inference_router import (
+    ChatCompletionRequest,
+    ChatCompletionResponse,
+    InferenceRouter,
+)
 from services.gateway.opa_client import ComplianceReport, OPAClient, build_compliance_report
 from services.gateway.pii_redactor import PIIRedactor, RedactionResult, get_pii_redactor
 from services.gateway.rag_acl import (
@@ -271,6 +278,53 @@ def create_app(settings: GatewaySettings | None = None) -> FastAPI:
             decision="allow",
         ).inc()
         return res
+
+    @application.post(
+        "/api/v1/chat/completions",
+        response_model=ChatCompletionResponse,
+        tags=["inference"],
+    )
+    def chat_completions(
+        payload: ChatCompletionRequest,
+        actor: Annotated[AuthenticatedActor, Depends(get_current_actor)],
+        db: Annotated[Session, Depends(get_db)],
+        qdrant_store: Annotated[QdrantACLStore, Depends(get_qdrant_acl_store)],
+        redactor: Annotated[PIIRedactor, Depends(get_pii_redactor)],
+    ) -> ChatCompletionResponse:
+        opa_client = OPAClient(resolved_settings)
+        router = InferenceRouter(resolved_settings)
+        res = router.complete(
+            db=db,
+            actor=actor,
+            request=payload,
+            redactor=redactor,
+            opa_client=opa_client,
+            qdrant_store=qdrant_store,
+        )
+        REQUEST_COUNTER.labels(endpoint="/api/v1/chat/completions", decision="allow").inc()
+        return res
+
+    @application.get(
+        "/api/v1/benchmarks/inference",
+        response_model=BenchmarkSuiteReport,
+        tags=["benchmarks"],
+    )
+    def get_inference_benchmarks(
+        actor: Annotated[AuthenticatedActor, Depends(get_current_actor)],
+        db: Annotated[Session, Depends(get_db)],
+    ) -> BenchmarkSuiteReport:
+        report = load_latest_benchmark_report(Path(resolved_settings.benchmark_results_path))
+        record_audit_event(
+            db,
+            tenant_id=actor.tenant_id,
+            actor_pseudonym=actor.actor_pseudonym,
+            action="benchmarks.read",
+            policy_decision="allow",
+            control_ids=["ISO27001:A.8.20"],
+            pii_entities_redacted=0,
+        )
+        REQUEST_COUNTER.labels(endpoint="/api/v1/benchmarks/inference", decision="allow").inc()
+        return report
 
     return application
 
