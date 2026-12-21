@@ -4,7 +4,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Query
 from fastapi.responses import PlainTextResponse
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, generate_latest
 from pydantic import BaseModel
@@ -14,6 +14,7 @@ from services.gateway.auth import AuthenticatedActor, get_current_actor
 from services.gateway.config import GatewaySettings, get_settings
 from services.gateway.db import get_db, record_audit_event, reset_db_manager
 from services.gateway.errors import register_exception_handlers
+from services.gateway.opa_client import ComplianceReport, build_compliance_report
 from services.gateway.pii_redactor import PIIRedactor, RedactionResult, get_pii_redactor
 
 REQUEST_COUNTER = Counter(
@@ -133,6 +134,29 @@ def create_app(settings: GatewaySettings | None = None) -> FastAPI:
         )
         REQUEST_COUNTER.labels(endpoint="/api/v1/privacy/redact", decision="allow").inc()
         return result
+
+    @application.get(
+        "/api/v1/compliance/report",
+        response_model=ComplianceReport,
+        tags=["compliance"],
+    )
+    def compliance_report(
+        actor: Annotated[AuthenticatedActor, Depends(get_current_actor)],
+        db: Annotated[Session, Depends(get_db)],
+        framework: Annotated[str, Query()] = "all",
+    ) -> ComplianceReport:
+        report = build_compliance_report(framework=framework)
+        record_audit_event(
+            db,
+            tenant_id=actor.tenant_id,
+            actor_pseudonym=actor.actor_pseudonym,
+            action="compliance.report",
+            policy_decision="allow",
+            control_ids=[c.control_id for c in report.controls],
+            pii_entities_redacted=0,
+        )
+        REQUEST_COUNTER.labels(endpoint="/api/v1/compliance/report", decision="allow").inc()
+        return report
 
     return application
 
