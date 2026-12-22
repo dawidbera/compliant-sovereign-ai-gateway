@@ -3,13 +3,13 @@ RUFF := $(if $(wildcard .venv/bin/ruff),.venv/bin/ruff,ruff)
 MYPY := $(if $(wildcard .venv/bin/mypy),.venv/bin/mypy,mypy)
 PYTEST := $(if $(wildcard .venv/bin/pytest),.venv/bin/pytest,pytest)
 
-.PHONY: help lint typecheck test benchmark verify run
+.PHONY: help lint typecheck test benchmark compliance-matrix verify run
 
 help:
-	@echo "Targets: lint, typecheck, test, benchmark, verify, run"
+	@echo "Targets: lint, typecheck, test, benchmark, compliance-matrix, verify, run"
 
 lint:
-	$(RUFF) check services tests benchmarks
+	$(RUFF) check services tests benchmarks scripts
 
 typecheck:
 	$(MYPY) --strict services
@@ -19,6 +19,9 @@ test:
 
 benchmark:
 	$(PYTHON) -m benchmarks.run_benchmark --dry-run
+
+compliance-matrix:
+	$(PYTHON) -m scripts.generate_compliance_matrix
 
 verify: lint typecheck test
 
