@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sovereign-gateway-config
+data:
+  SOVEREIGN_OPA_URL: "http://opa:8181"
+  SOVEREIGN_QDRANT_MODE: "url"
+  SOVEREIGN_QDRANT_URL: "http://qdrant:6333"
+  SOVEREIGN_VLLM_URL: "http://vllm:8001"
+  SOVEREIGN_LLAMACPP_URL: "http://llamacpp:8080"
+  SOVEREIGN_VISION_WORKER_URL: "http://vision-worker:8002"
+  SOVEREIGN_ALLOW_TEST_JWKS: "false"

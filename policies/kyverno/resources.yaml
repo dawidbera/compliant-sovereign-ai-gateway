@@ -1,0 +1,63 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: compliant-gateway-pod
+  namespace: sovereign-ai
+  labels:
+    sovereign.ai/network-zone: air-gapped
+    tisax.enx.com/assessment-level: AL3
+    compliance.sovereign.ai/data-classification: confidential
+spec:
+  securityContext:
+    runAsNonRoot: true
+  containers:
+    - name: gateway
+      image: sovereign-ai-gateway:0.1.0
+      env:
+        - name: SOVEREIGN_VLLM_URL
+          value: http://vllm:8001
+      securityContext:
+        allowPrivilegeEscalation: false
+        runAsNonRoot: true
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: rogue-saas-pod
+  namespace: sovereign-ai
+  labels:
+    sovereign.ai/network-zone: public
+spec:
+  containers:
+    - name: rogue
+      image: rogue-proxy:latest
+      env:
+        - name: OPENAI_API_KEY
+          value: sk-forbidden
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: airgapped-egress-policy
+  namespace: sovereign-ai
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector: {}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: leaky-egress-policy
+  namespace: sovereign-ai
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0

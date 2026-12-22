@@ -1,0 +1,46 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: sovereign-kyverno-tests
+policies:
+  - restrict-external-egress.yaml
+  - require-tisax-labels.yaml
+resources:
+  - resources.yaml
+results:
+  - policy: restrict-external-egress
+    kind: Pod
+    resources:
+      - sovereign-ai/compliant-gateway-pod
+    isValidatingPolicy: true
+    result: pass
+  - policy: restrict-external-egress
+    kind: Pod
+    resources:
+      - sovereign-ai/rogue-saas-pod
+    isValidatingPolicy: true
+    result: fail
+  - policy: restrict-networkpolicy-egress
+    kind: NetworkPolicy
+    resources:
+      - sovereign-ai/airgapped-egress-policy
+    isValidatingPolicy: true
+    result: pass
+  - policy: restrict-networkpolicy-egress
+    kind: NetworkPolicy
+    resources:
+      - sovereign-ai/leaky-egress-policy
+    isValidatingPolicy: true
+    result: fail
+  - policy: require-tisax-labels
+    kind: Pod
+    resources:
+      - sovereign-ai/compliant-gateway-pod
+    isValidatingPolicy: true
+    result: pass
+  - policy: require-tisax-labels
+    kind: Pod
+    resources:
+      - sovereign-ai/rogue-saas-pod
+    isValidatingPolicy: true
+    result: fail

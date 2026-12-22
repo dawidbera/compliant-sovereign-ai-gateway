@@ -1,0 +1,40 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vision-worker
+  labels:
+    app: vision-worker
+    tisax.enx.com/assessment-level: AL3
+    compliance.sovereign.ai/data-classification: confidential
+    sovereign.ai/network-zone: air-gapped
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: vision-worker
+  template:
+    metadata:
+      labels:
+        app: vision-worker
+        tisax.enx.com/assessment-level: AL3
+        compliance.sovereign.ai/data-classification: confidential
+        sovereign.ai/network-zone: air-gapped
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      containers:
+        - name: vision-worker
+          image: sovereign-ai-gateway:0.1.0
+          command: ["uvicorn", "services.vision_worker.main:app", "--host", "0.0.0.0", "--port", "8002"]
+          ports:
+            - containerPort: 8002
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8002
+            initialDelaySeconds: 10

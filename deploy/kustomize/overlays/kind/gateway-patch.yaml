@@ -1,0 +1,16 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sovereign-gateway
+spec:
+  replicas: 1
+  template:
+    spec:
+      containers:
+        - name: gateway
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: SOVEREIGN_ALLOW_TEST_JWKS
+              value: "true"
+            - name: SOVEREIGN_ALLOW_MOCK_INFERENCE
+              value: "true"

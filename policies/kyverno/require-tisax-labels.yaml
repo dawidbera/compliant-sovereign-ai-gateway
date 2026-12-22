@@ -1,0 +1,34 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-tisax-labels
+  annotations:
+    policies.kyverno.io/title: "Require TISAX AL3 Labels and Non-Root Execution"
+    policies.kyverno.io/category: "Compliance Governance"
+    policies.kyverno.io/severity: "high"
+    # Regulatory control mapping parsed by GET /api/v1/compliance/report
+    compliance.sovereign.ai/controls: "TISAX:AL3-1.3, ISO27001:A.5.15, DSGVO:Art.32"
+spec:
+  validationActions:
+    - Deny
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  matchConditions:
+    - name: sovereign-namespace
+      expression: "object.metadata.?namespace.orValue('') == 'sovereign-ai'"
+  validations:
+    - message: "TISAX:AL3-1.3 / ISO27001:A.5.15 - Pods must declare TISAX AL3 assessment level and data classification."
+      expression: >-
+        object.metadata.?labels['tisax.enx.com/assessment-level'].orValue('') == 'AL3' &&
+        object.metadata.?labels['compliance.sovereign.ai/data-classification'].orValue('') != ''
+    - message: "DSGVO:Art.32 - Containers must run as non-root without privilege escalation."
+      expression: >-
+        object.spec.?securityContext.?runAsNonRoot.orValue(false) == true &&
+        object.spec.containers.all(c,
+          c.?securityContext.?runAsNonRoot.orValue(false) == true &&
+          c.?securityContext.?allowPrivilegeEscalation.orValue(true) == false
+        )

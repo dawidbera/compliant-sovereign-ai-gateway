@@ -1,0 +1,16 @@
+# OpenShift TLS-terminated Route ensuring encrypted ingress under TISAX AL3.
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: sovereign-gateway
+  annotations:
+    haproxy.router.openshift.io/hsts_header: max-age=31536000;includeSubDomains;preload
+spec:
+  to:
+    kind: Service
+    name: sovereign-gateway
+  port:
+    targetPort: http
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect

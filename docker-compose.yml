@@ -1,0 +1,87 @@
+# Air-gapped Sovereign AI & Industrial Vision local stack.
+# All inference runs locally via Ollama (CPU default) or vLLM (opt-in GPU profile).
+services:
+  gateway:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      # Uses internal Docker network endpoints; external SaaS LLM egress is blocked by OPA & NetworkPolicy
+      SOVEREIGN_DATABASE_URL: "postgresql+psycopg://sovereign:sovereign@postgres:5432/sovereign_ai"
+      SOVEREIGN_OPA_URL: "http://opa:8181"
+      SOVEREIGN_QDRANT_MODE: "url"
+      SOVEREIGN_QDRANT_URL: "http://qdrant:6333"
+      SOVEREIGN_LLAMACPP_URL: "http://ollama:11434"
+      SOVEREIGN_VLLM_URL: "http://vllm:8001"
+      SOVEREIGN_VISION_WORKER_URL: "http://vision-worker:8002"
+      SOVEREIGN_ALLOW_TEST_JWKS: "true"
+      SOVEREIGN_ALLOW_MOCK_INFERENCE: "true"
+    depends_on:
+      - postgres
+      - qdrant
+      - opa
+      - vision-worker
+
+  vision-worker:
+    build: .
+    command: ["uvicorn", "services.vision_worker.main:app", "--host", "0.0.0.0", "--port", "8002"]
+    ports:
+      - "8002:8002"
+
+  opa:
+    image: openpolicyagent/opa:1.0.0-static
+    command:
+      - "run"
+      - "--server"
+      - "--addr=0.0.0.0:8181"
+      - "/policies/ai_gateway.rego"
+    volumes:
+      - ./policies/opa:/policies:ro
+    ports:
+      - "8181:8181"
+
+  qdrant:
+    image: qdrant/qdrant:v1.12.5
+    ports:
+      - "6333:6333"
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: sovereign
+      POSTGRES_PASSWORD: sovereign
+      POSTGRES_DB: sovereign_ai
+    ports:
+      - "5432:5432"
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0
+    command: ["start-dev"]
+    environment:
+      KEYCLOAK_ADMIN: admin
+      KEYCLOAK_ADMIN_PASSWORD: admin
+    ports:
+      - "8085:8080"
+
+  ollama:
+    image: ollama/ollama:0.5.7
+    ports:
+      - "11434:11434"
+
+  # GPU-only high-throughput vLLM engine; enable via: docker compose --profile gpu up
+  vllm:
+    image: vllm/vllm-openai:v0.6.6
+    profiles: ["gpu"]
+    command: ["--model", "mistralai/Mistral-7B-Instruct-v0.3", "--port", "8001"]
+    ports:
+      - "8001:8001"
+
+  prometheus:
+    image: prom/prometheus:v3.0.1
+    ports:
+      - "9090:9090"
+
+  grafana:
+    image: grafana/grafana:11.3.1
+    ports:
+      - "3000:3000"

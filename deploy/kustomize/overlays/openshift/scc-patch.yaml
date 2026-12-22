@@ -1,0 +1,12 @@
+# Ensures compatibility with OpenShift restricted-v2 SCC (no hardcoded runAsUser UID).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sovereign-gateway
+spec:
+  template:
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault

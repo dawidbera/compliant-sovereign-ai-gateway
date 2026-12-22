@@ -1,0 +1,23 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: sovereign-gateway
+spec:
+  selector:
+    app: sovereign-gateway
+  ports:
+    - name: http
+      port: 8000
+      targetPort: 8000
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vision-worker
+spec:
+  selector:
+    app: vision-worker
+  ports:
+    - name: http
+      port: 8002
+      targetPort: 8002

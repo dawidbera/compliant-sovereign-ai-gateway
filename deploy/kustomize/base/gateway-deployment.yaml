@@ -1,0 +1,47 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sovereign-gateway
+  labels:
+    app: sovereign-gateway
+    tisax.enx.com/assessment-level: AL3
+    compliance.sovereign.ai/data-classification: confidential
+    sovereign.ai/network-zone: air-gapped
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: sovereign-gateway
+  template:
+    metadata:
+      labels:
+        app: sovereign-gateway
+        tisax.enx.com/assessment-level: AL3
+        compliance.sovereign.ai/data-classification: confidential
+        sovereign.ai/network-zone: air-gapped
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      containers:
+        - name: gateway
+          image: sovereign-ai-gateway:0.1.0
+          ports:
+            - containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: sovereign-gateway-config
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8000
+            initialDelaySeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8000
+            initialDelaySeconds: 10
