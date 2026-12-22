@@ -1,0 +1,47 @@
+name: Compliance Gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  policy-and-audit-evidence:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install OPA CLI
+        run: |
+          curl -fsSL -o /usr/local/bin/opa https://openpolicyagent.org/downloads/v1.0.0/opa_linux_amd64_static
+          chmod +x /usr/local/bin/opa
+
+      - name: Install Kyverno CLI
+        run: |
+          curl -fsSL -o kyverno.tar.gz https://github.com/kyverno/kyverno/releases/download/v1.13.4/kyverno-cli_v1.13.4_linux_x86_64.tar.gz
+          tar -xzf kyverno.tar.gz kyverno
+          sudo mv kyverno /usr/local/bin/kyverno
+
+      - name: Run OPA Rego compliance tests
+        run: opa test policies/opa -v
+
+      - name: Run Kyverno CEL policy tests
+        run: kyverno test policies/kyverno
+
+      - name: Generate automated compliance matrix
+        run: |
+          pip install pydantic pydantic-settings httpx
+          python -m scripts.generate_compliance_matrix
+
+      # Retain compliance matrix as an auditable release evidence artifact
+      - name: Upload compliance matrix artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: compliance-matrix
+          path: docs/compliance-matrix.md
