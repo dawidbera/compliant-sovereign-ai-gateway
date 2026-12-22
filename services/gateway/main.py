@@ -4,8 +4,10 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
+from uuid import uuid4
 
-from fastapi import Depends, FastAPI, Query
+import httpx
+from fastapi import Depends, FastAPI, File, Form, Query, UploadFile
 from fastapi.responses import PlainTextResponse
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, generate_latest
 from pydantic import BaseModel
@@ -15,13 +17,14 @@ from benchmarks.run_benchmark import BenchmarkSuiteReport, load_latest_benchmark
 from services.gateway.auth import AuthenticatedActor, get_current_actor
 from services.gateway.config import GatewaySettings, get_settings
 from services.gateway.db import get_db, record_audit_event, reset_db_manager
-from services.gateway.errors import register_exception_handlers
+from services.gateway.errors import ProblemDetailsError, register_exception_handlers
 from services.gateway.gdpr import ErasureResponse, execute_subject_erasure
 from services.gateway.inference_router import (
     ChatCompletionRequest,
     ChatCompletionResponse,
     InferenceRouter,
 )
+from services.gateway.models import DefectDetection, InspectionRecord
 from services.gateway.opa_client import ComplianceReport, OPAClient, build_compliance_report
 from services.gateway.pii_redactor import PIIRedactor, RedactionResult, get_pii_redactor
 from services.gateway.rag_acl import (
@@ -33,6 +36,8 @@ from services.gateway.rag_acl import (
     get_qdrant_acl_store,
     reset_qdrant_acl_store,
 )
+from services.vision_worker.main import inspect_image_bytes
+from services.vision_worker.model import DetectedDefect, VisionPrediction
 
 REQUEST_COUNTER = Counter(
     "sovereign_gateway_requests_total",
@@ -54,6 +59,17 @@ class RedactRequest(BaseModel):
 
     text: str
     language: str = "auto"
+
+
+class VisionInspectResponse(BaseModel):
+    """Industrial computer vision inspection + sovereign LLM QA summary response."""
+
+    inspection_id: str
+    part_id: str
+    line_id: str
+    passed: bool
+    defects: list[DetectedDefect]
+    qa_summary: str
 
 
 class WhoAmIResponse(BaseModel):
@@ -326,7 +342,124 @@ def create_app(settings: GatewaySettings | None = None) -> FastAPI:
         REQUEST_COUNTER.labels(endpoint="/api/v1/benchmarks/inference", decision="allow").inc()
         return report
 
+    @application.post(
+        "/api/v1/vision/inspect",
+        response_model=VisionInspectResponse,
+        tags=["vision"],
+    )
+    async def vision_inspect(
+        image: Annotated[UploadFile, File(...)],
+        part_id: Annotated[str, Form()],
+        line_id: Annotated[str, Form()],
+        actor: Annotated[AuthenticatedActor, Depends(get_current_actor)],
+        db: Annotated[Session, Depends(get_db)],
+    ) -> VisionInspectResponse:
+        opa_client = OPAClient(resolved_settings)
+        decision = opa_client.authorize_or_raise(
+            actor=actor,
+            action="vision.inspect",
+            backend="vision",
+            data_residency="DE",
+            data_classification=actor.clearance_level,
+            pii_redacted=True,
+        )
+
+        image_bytes = await image.read()
+        prediction = _run_vision_worker(
+            resolved_settings,
+            image_bytes,
+            image.filename or "frame.png",
+        )
+
+        router = InferenceRouter(resolved_settings)
+        if prediction.passed:
+            qa_prompt = (
+                f"Generate a concise TISAX-compliant QA pass note for part {part_id} "
+                f"on production line {line_id}: 0 surface defects detected."
+            )
+        else:
+            defect_summary = ", ".join(
+                f"{d.defect_class} (conf={d.confidence})" for d in prediction.defects
+            )
+            qa_prompt = (
+                f"Generate a TISAX-compliant root-cause and QA containment summary for part "
+                f"{part_id} on line {line_id}. Detected defects: {defect_summary}."
+            )
+
+        qa_summary = router.generate_raw(
+            backend="llamacpp",
+            messages=[{"role": "user", "content": qa_prompt}],
+            max_tokens=160,
+        )
+
+        inspection_id = f"insp-{uuid4().hex[:12]}"
+        record = InspectionRecord(
+            inspection_id=inspection_id,
+            part_id=part_id,
+            line_id=line_id,
+            status="passed" if prediction.passed else "failed",
+            qa_summary=qa_summary,
+        )
+        for defect in prediction.defects:
+            record.defects.append(
+                DefectDetection(
+                    defect_class=defect.defect_class,
+                    confidence=defect.confidence,
+                    bbox=defect.bbox,
+                )
+            )
+        db.add(record)
+        db.commit()
+
+        record_audit_event(
+            db,
+            tenant_id=actor.tenant_id,
+            actor_pseudonym=actor.actor_pseudonym,
+            action="vision.inspect",
+            policy_decision="allow",
+            control_ids=decision.control_ids,
+            pii_entities_redacted=0,
+        )
+        REQUEST_COUNTER.labels(endpoint="/api/v1/vision/inspect", decision="allow").inc()
+        return VisionInspectResponse(
+            inspection_id=inspection_id,
+            part_id=part_id,
+            line_id=line_id,
+            passed=prediction.passed,
+            defects=prediction.defects,
+            qa_summary=qa_summary,
+        )
+
     return application
+
+
+def _run_vision_worker(
+    settings: GatewaySettings,
+    image_bytes: bytes,
+    filename: str,
+) -> VisionPrediction:
+    """Delegate image inspection to vision-worker HTTP service or in-process fallback."""
+    worker_url = f"{settings.vision_worker_url.rstrip('/')}/inspect"
+    try:
+        resp = httpx.post(
+            worker_url,
+            files={"image": (filename, image_bytes, "image/png")},
+            timeout=2.0,
+        )
+        resp.raise_for_status()
+        return VisionPrediction.model_validate(resp.json())
+    except (httpx.HTTPError, ValueError):
+        pass
+
+    try:
+        return inspect_image_bytes(image_bytes)
+    except ValueError as exc:
+        raise ProblemDetailsError(
+            status=400,
+            title="Invalid Inspection Image",
+            detail=str(exc),
+            type_uri="urn:sovereign:error:invalid-image",
+        ) from exc
 
 
 app = create_app()
